@@ -52,6 +52,29 @@ done <<EOF
 $PLUGINS
 EOF
 
+# ---- EasyTier（来自 kenzok8/small-package，选择性拉取，避免整仓 feed 开销）----
+# easytier 为纯用户态 Rust 预编译二进制（aarch64 支持），依赖 kmod-tun（已在 config）。
+# 需要核心包 easytier + LuCI 界面 luci-app-easytier；version.mk 供 Makefile 读取版本。
+EASYTIER_TMP="$(mktemp -d)/et"
+if git clone --depth 1 -b main https://github.com/kenzok8/small-package.git "$EASYTIER_TMP" >/dev/null 2>&1; then
+  # 核心包（Makefile 从 EasyTier release 下载 aarch64 预编译二进制）
+  for p in easytier easytier-noweb luci-app-easytier; do
+    if [ -f "$EASYTIER_TMP/$p/Makefile" ]; then
+      rm -rf "$PKG_DIR/$p"
+      cp -r "$EASYTIER_TMP/$p" "$PKG_DIR/$p"
+      echo "✅ $p -> $PKG_DIR/$p (kenzok8/small-package)"
+    else
+      echo "::warning::kenzok8 源未找到 $p，跳过"
+    fi
+  done
+  # luci-app-easytier 的 Makefile 会 -include ../version.mk，补齐该依赖
+  if [ -f "$EASYTIER_TMP/version.mk" ]; then
+    cp -f "$EASYTIER_TMP/version.mk" "$PKG_DIR/version.mk" 2>/dev/null || true
+  fi
+else
+  echo "::warning::kenzok8/small-package 拉取失败，EasyTier 将不可用"
+fi
+
 # QModem 整个仓库作为 feed 拉取
 QMODEM_DIR="$PKG_DIR/qmodem-feed"
 if [ ! -d "$QMODEM_DIR/application/qmodem" ]; then
