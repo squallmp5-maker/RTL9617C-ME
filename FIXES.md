@@ -44,6 +44,15 @@
 | 时区 CST-8 / NTP 阿里+谷歌 | luxinxin0378-create/rtl9617c-youhua | `diy-part2.sh`（编译期固化，不影响面板灯生成） |
 | 中文界面 + Argon 主题 | 社区 | `configs/static/etc/config/luci` + `LUCI_LANG_zh_Hans` |
 
+### A6. 本仓库新增的组网功能（编译时编入，非上游修复）
+
+| 功能 | 来源 | 本仓库实现 | 说明 |
+|---|---|---|---|
+| **WireGuard VPN** | ImmortalWrt 官方包 | `configs/common.config`：`kmod-wireguard` + `wireguard-tools` + `luci-proto-wireguard` | 内核模块 + `wg` 命令行 + LuCI 界面（网络→接口→添加 WireGuard）。因定制内核 vermagic 不匹配，无法刷机后 opkg 补装，故编译时编入 |
+| **EasyTier 去中心化组网** | [`kenzok8/small-package`](https://github.com/kenzok8/small-package) | `scripts/diy-part1.sh` 选择性拉取核心包 + LuCI 界面；`common.config` 启用 `easytier` + `luci-app-easytier` | 纯用户态 Rust 预编译二进制（aarch64），依赖 `kmod-tun`（已启用）；LuCI 菜单「VPN → EasyTier」。默认版本 2.7.0 |
+
+> 这两项是**功能新增**而非 bug 修复，但按用户要求一并记录，便于追溯"固件里有什么、来自哪里"。由于每次编译都从这些来源拉取，后续版本更新会自动纳入。
+
 ## B. 可选补丁（默认关闭，按需启用）
 
 | 补丁 | 来源 | 状态 | 作用 |
@@ -58,6 +67,8 @@
 |---|---|---|
 | OpenONU/OpenONU | DAE / Tailscale / FullCone / QoS v2 / FTTR 等，Linux 7.4-rc6 内核 | 内核版本不同（7.4-rc6 vs 6.18 LTS），移植会引入编译/稳定性风险，与稳定优先冲突 |
 | lyq1996/rtl9617c-openwrt refactor 分支 | 上游源头改动 | 大部分已被 crysister 主线同步吸收；该分支自述 NOT FOR DAILY USE |
+| wuziwei/ponwrt-AN7581 | Airoha AN7581 平台的固件与修复 | 不同芯片平台（AN7581 vs RTL9617C），仓库无 RTL9617C 内容，驱动/补丁不兼容 |
+| Docker / dockerd | 容器引擎 | 内核缺 namespace/cgroup/memcg/veth 等隔离支持；设备仅 512 MB RAM；squashfs 只读且闪存不足，不可行 |
 
 ## D. 主要贡献仓库
 
