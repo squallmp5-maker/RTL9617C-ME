@@ -1,0 +1,12 @@
+# 本地编译产物（源码不入库，缓存仅存于 GitHub Actions）
+openwrt/
+build-logs/
+release.txt
+*.itb
+*.bin
+*.img
+
+# 编辑器/系统
+.DS_Store
+Thumbs.db
+*.swp
