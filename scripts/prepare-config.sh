@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Compose .config for one profile, apply patches/files overlay, then run defconfig.
+# Compose .config for one profile, apply optional patches/files, then run defconfig.
 # Must be called AFTER feeds update/install.
-# Usage: prepare-config.sh <profile>   e.g. youhua_pt1500_h10_2p5g
+# Usage: prepare-config.sh <profile>   e.g. youhua_pt1570_r10_4ge
 set -euo pipefail
 
 PROFILE="${1:?Usage: prepare-config.sh <profile>}"
@@ -19,14 +19,22 @@ cat "$COMMON" "$DEVICE" > "$SRC/.config"
 sed -i '/^CONFIG_TARGET_rtl9617c_generic_DEVICE_.*=/d' "$SRC/.config"
 echo "CONFIG_TARGET_rtl9617c_generic_DEVICE_${PROFILE}=y" >> "$SRC/.config"
 
-# Extra patches: relative paths under patches/ mirror the upstream source tree
-if [ -d "$ROOT/patches" ]; then
-  while IFS= read -r -d '' patch; do
-    rel="${patch#"$ROOT/patches/"}"
-    mkdir -p "$SRC/$(dirname "$rel")"
-    cp "$patch" "$SRC/$rel"
-    echo "应用补丁文件: $rel"
-  done < <(find "$ROOT/patches" -type f ! -name 'README.md' -print0)
+# ---- 默认补丁（patches/*.patch）：始终应用（当前为空，预留）----
+if compgen -G "$ROOT/patches/*.patch" > /dev/null 2>&1; then
+  for patch in "$ROOT"/patches/*.patch; do
+    echo "应用补丁: $(basename "$patch")"
+    (cd "$SRC" && patch -p1 --forward < "$patch") || \
+      echo "::warning::补丁 $(basename "$patch") 应用失败或已存在，跳过"
+  done
+fi
+
+# ---- 可选补丁（patches/optional/*.patch）：仅当 APPLY_OPTIONAL_PATCHES=true 时应用 ----
+if [ "${APPLY_OPTIONAL_PATCHES:-false}" = "true" ] && compgen -G "$ROOT/patches/optional/*.patch" > /dev/null 2>&1; then
+  for patch in "$ROOT"/patches/optional/*.patch; do
+    echo "应用可选补丁: $(basename "$patch")"
+    (cd "$SRC" && patch -p1 --forward < "$patch") || \
+      echo "::warning::可选补丁 $(basename "$patch") 应用失败（可能上游已合并或与内核不匹配），跳过"
+  done
 fi
 
 # Copy optional files/ overlay from this repo (if present)

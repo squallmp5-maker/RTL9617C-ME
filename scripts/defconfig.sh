@@ -19,7 +19,16 @@ if [ "$N" -ne 1 ]; then
   grep '^CONFIG_TARGET_rtl9617c_generic_DEVICE_' .config || true
   exit 1
 fi
-echo "配置校验通过: $(grep '^CONFIG_TARGET_rtl9617c_generic_DEVICE_.*=y' .config)"
+SELECTED=$(grep '^CONFIG_TARGET_rtl9617c_generic_DEVICE_.*=y' .config | head -1)
+echo "配置校验通过: ${SELECTED}"
+
+# 若传入期望机型（第二参数），确认与 defconfig 结果一致
+EXPECTED="${2:-}"
+if [ -n "$EXPECTED" ]; then
+  grep -q "^CONFIG_TARGET_rtl9617c_generic_DEVICE_${EXPECTED}=y$" .config || {
+    echo "::error::机型不匹配：期望 ${EXPECTED}，实际 ${SELECTED}"; exit 1; }
+  echo "机型一致性校验通过: ${EXPECTED}"
+fi
 
 # 简体中文
 grep -q "^CONFIG_LUCI_LANG_zh_Hans=y" .config || \

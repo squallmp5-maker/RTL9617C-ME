@@ -1,7 +1,8 @@
-name: Build RTL9617C PT1500-H10
+name: Build RTL9617C All Devices
 
-# 云端拉取 crysister/rtl9617c-immortalwrt (Linux 6.18 LTS) 源码，缓存工具链与 dl，
-# 编译友华 PT1500-H10 固件并发布到 Release。源码不入库，每次拉上游最新提交。
+# 云端拉取 crysister/rtl9617c-immortalwrt (Linux 6.18 LTS) 源码，
+# 用 matrix 并行编译全部 10 款 RTL9617C 机型固件并发布到 Release。
+# 源码不入库，每次拉上游最新提交（自动纳入主线已合并的所有社区修复）。
 
 env:
   BUILD_ROOT: /workdir
@@ -9,15 +10,32 @@ env:
   SOURCE_REPO: https://github.com/crysister/rtl9617c-immortalwrt.git
   SOURCE_SLUG: immortalwrt
   UPSTREAM_REF: master
-  PROFILE: youhua_pt1500_h10_2p5g
   TZ: Asia/Shanghai
   IGNORE_CACHE: ${{ inputs.ignore_cache || 'false' }}
   UPLOAD_RELEASE: ${{ inputs.upload_release || 'true' }}
+  APPLY_OPTIONAL: ${{ inputs.apply_optional_patches || 'false' }}
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 on:
   workflow_dispatch:
     inputs:
+      device:
+        description: "机型（all=全部10款）"
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - pt1500-h10
+          - pt1500-h01
+          - pt1570-h10-cu
+          - pt1570-h10-ct
+          - pt1570-r10
+          - tyfca1
+          - tyfza1-2p5g
+          - tyfza1-4ge
+          - tyfza1-2p5g-asic
+          - tyfza1-4ge-asic
       ignore_cache:
         description: "忽略缓存强制全量重编"
         required: false
@@ -30,13 +48,20 @@ on:
         default: "true"
         type: choice
         options: ["true", "false"]
+      apply_optional_patches:
+        description: "应用可选补丁(PR#18光模块温度，默认关)"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
   schedule:
-    - cron: "0 18 * * 0"   # 每周日 18:00 (UTC+8) 自动编译
+    - cron: "0 18 * * 0"   # 每周日 18:00 (UTC+8) 全量编译
   push:
     branches: [main]
     paths:
       - "configs/**"
       - "scripts/**"
+      - "patches/**"
       - ".github/workflows/build.yml"
 
 permissions:
@@ -44,14 +69,49 @@ permissions:
   actions: write
 
 concurrency:
-  group: rtl9617c-pt1500-h10-${{ github.ref }}
+  group: rtl9617c-all-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  prepare:
+    name: Resolve device matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set.outputs.matrix }}
+    steps:
+      - name: Resolve matrix
+        id: set
+        env:
+          SELECTED: ${{ inputs.device || 'all' }}
+        run: |
+          set -euo pipefail
+          ALL='[
+            {"key":"pt1500-h10","profile":"youhua_pt1500_h10_2p5g","ssid":"PT1500-H10","name":"友华 PT1500-H10 2.5G (FXS)"},
+            {"key":"pt1500-h01","profile":"youhua_pt1500_h01_2p5g","ssid":"PT1500-H01","name":"友华 PT1500-H01 2.5G"},
+            {"key":"pt1570-h10-cu","profile":"youhua_pt1570_h10_cu_2p5g","ssid":"PT1570-H10-CU","name":"友华 PT1570-H10-CU 2.5G (WiFi+FXS)"},
+            {"key":"pt1570-h10-ct","profile":"youhua_pt1570_h10_ct_2p5g","ssid":"PT1570-H10-CT","name":"友华 PT1570-H10-CT 2.5G (WiFi+FXS)"},
+            {"key":"pt1570-r10","profile":"youhua_pt1570_r10_4ge","ssid":"PT1570-R10","name":"友华 PT1570-R10 4GE (WiFi)"},
+            {"key":"tyfca1","profile":"tianyi_tyfca1_2p5g","ssid":"TYFCA1","name":"天邑 TYFCA1 2.5G"},
+            {"key":"tyfza1-2p5g","profile":"tianyi_tyfza1_2p5g","ssid":"TYFZA1","name":"天邑 TYFZA1 2.5G (FPGA)"},
+            {"key":"tyfza1-4ge","profile":"tianyi_tyfza1_4ge","ssid":"TYFZA1","name":"天邑 TYFZA1 4GE (FPGA)"},
+            {"key":"tyfza1-2p5g-asic","profile":"tianyi_tyfza1_2p5g_asic","ssid":"TYFZA1","name":"天邑 TYFZA1 2.5G ASIC"},
+            {"key":"tyfza1-4ge-asic","profile":"tianyi_tyfza1_4ge_asic","ssid":"TYFZA1","name":"天邑 TYFZA1 4GE ASIC"}
+          ]'
+          MATRIX=$(echo "$ALL" | jq -c --arg d "$SELECTED" \
+            '{include: [.[] | select($d == "all" or .key == $d)]}')
+          if [ "$(echo "$MATRIX" | jq -r '.include | length')" -eq 0 ]; then
+            echo "::error::未知机型 $SELECTED"; exit 1
+          fi
+          echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
+
   build:
-    name: Build Youhua PT1500-H10
+    name: Build ${{ matrix.name }}
+    needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -76,8 +136,7 @@ jobs:
             zstd dos2unix ccache qemu-utils file wget curl libncurses-dev xz-utils
           sudo -E apt-get -yqq autoremove --purge
           sudo -E apt-get -yqq clean
-          echo "磁盘:"; df -hT
-          echo "内存:"; free -h
+          echo "磁盘:"; df -hT; echo "内存:"; free -h
 
       - name: Prepare Rust target
         run: |
@@ -113,11 +172,13 @@ jobs:
           echo "dl-restore=rtl9617c-${SOURCE_SLUG}-dl-${SAFE_REF}-" >> "$GITHUB_OUTPUT"
           echo "commit=${COMMIT}" >> "$GITHUB_OUTPUT"
           CFG_HASH=$(cat "$GITHUB_WORKSPACE/configs/common.config" \
-            "$GITHUB_WORKSPACE/configs/${PROFILE}.config" \
+            "$GITHUB_WORKSPACE/configs/${{ matrix.profile }}.config" \
+            "$GITHUB_WORKSPACE/configs/ucode/mac80211.uc" \
             "$GITHUB_WORKSPACE/scripts/diy-part1.sh" \
-            "$GITHUB_WORKSPACE/scripts/diy-part2.sh" 2>/dev/null | sha256sum | cut -c1-10)
-          echo "builddir-key=rtl9617c-${SOURCE_SLUG}-builddir-${SAFE_REF}-${COMMIT}-${PROFILE}-${CFG_HASH}" >> "$GITHUB_OUTPUT"
-          echo "builddir-restore=rtl9617c-${SOURCE_SLUG}-builddir-${SAFE_REF}-${PROFILE}-" >> "$GITHUB_OUTPUT"
+            "$GITHUB_WORKSPACE/scripts/diy-part2.sh" \
+            "$GITHUB_WORKSPACE/scripts/prepare-config.sh" 2>/dev/null | sha256sum | cut -c1-10)
+          echo "builddir-key=rtl9617c-${SOURCE_SLUG}-builddir-${SAFE_REF}-${COMMIT}-${{ matrix.key }}-${CFG_HASH}" >> "$GITHUB_OUTPUT"
+          echo "builddir-restore=rtl9617c-${SOURCE_SLUG}-builddir-${SAFE_REF}-${{ matrix.key }}-" >> "$GITHUB_OUTPUT"
 
       - name: Restore toolchain cache
         id: cache-restore
@@ -182,16 +243,37 @@ jobs:
         run: cd "$CACHE_ROOT" && bash "$GITHUB_WORKSPACE/scripts/diy-part1.sh"
 
       - name: Load configuration
-        run: bash scripts/prepare-config.sh "$PROFILE"
+        env:
+          APPLY_OPTIONAL_PATCHES: ${{ env.APPLY_OPTIONAL }}
+        run: bash scripts/prepare-config.sh "${{ matrix.profile }}"
 
       - name: Apply defaults (diy-part2.sh)
         env:
           FW_AUTHOR: squallmp5-maker
-          MODEL_SSID: PT1500-H10
+          MODEL_SSID: ${{ matrix.ssid }}
         run: cd "$CACHE_ROOT" && bash "$GITHUB_WORKSPACE/scripts/diy-part2.sh"
 
+      - name: Install static overlay & SSID ucode
+        env:
+          MODEL_SSID: ${{ matrix.ssid }}
+        run: |
+          cd "$CACHE_ROOT"
+          mkdir -p files/etc/config
+          if [ -f "$GITHUB_WORKSPACE/configs/static/etc/config/luci" ]; then
+            cp -f "$GITHUB_WORKSPACE/configs/static/etc/config/luci" files/etc/config/luci
+            echo "✅ 静态 luci 配置已固化"
+          fi
+          UC="package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc"
+          SRC_UC="$GITHUB_WORKSPACE/configs/ucode/mac80211.uc"
+          if [ -f "$SRC_UC" ] && [ -f "$UC" ]; then
+            cp -f "$SRC_UC" "$UC"
+            sed -i "s/__MODEL_SSID__/${MODEL_SSID}/g" "$UC"
+            grep -q '__MODEL_SSID__' "$UC" && { echo "::error::SSID 占位符未替换"; exit 1; }
+            echo "✅ mac80211.uc 已固化（SSID=${MODEL_SSID}_2.4G/_5G）"
+          fi
+
       - name: Validate configuration
-        run: cd "$CACHE_ROOT" && bash "$GITHUB_WORKSPACE/scripts/defconfig.sh" "$PWD"
+        run: cd "$CACHE_ROOT" && bash "$GITHUB_WORKSPACE/scripts/defconfig.sh" "$PWD" "${{ matrix.profile }}"
 
       - name: Download toolchain sources
         if: >-
@@ -260,21 +342,21 @@ jobs:
             tail -60 "$LOGDIR/build.log"
           fi
           FIRMWARE_DIR=bin/targets/rtl9617c/generic
-          ITB_COUNT=$(find "$FIRMWARE_DIR" -maxdepth 1 -name '*.itb' -type f 2>/dev/null | wc -l)
-          if [ "$ITB_COUNT" -lt 1 ]; then
+          COUNT=$(find "$FIRMWARE_DIR" -maxdepth 1 -name '*.itb' -type f 2>/dev/null | wc -l)
+          if [ "$COUNT" -lt 1 ]; then
             echo "::group::失败定位"
             grep -nE '(^|[[:space:]])(ERROR:|error:|\*\*\* .*Error [0-9]+)|no such package|Image too big' "$LOGDIR/build.log" | tail -40 || true
             tail -40 "$LOGDIR/build.log" || true
             echo "::endgroup::"; echo "::error::未找到 *.itb 固件产物"; exit 1
           fi
-          echo "固件产物: ${ITB_COUNT} 个 .itb"
+          echo "固件产物: ${COUNT} 个 .itb"
           echo "status=success" >> "$GITHUB_OUTPUT"
 
       - name: Upload build logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: build-logs-${{ github.run_id }}
+          name: build-logs-${{ matrix.key }}-${{ github.run_id }}
           path: build-logs/
           if-no-files-found: ignore
 
@@ -308,7 +390,7 @@ jobs:
         if: ${{ steps.organize.outputs.status == 'success' }}
         uses: actions/upload-artifact@v4
         with:
-          name: rtl9617c-youhua-pt1500-h10
+          name: rtl9617c-${{ matrix.key }}
           path: ${{ env.FIRMWARE }}/
           if-no-files-found: error
 
@@ -317,18 +399,19 @@ jobs:
         if: ${{ env.UPLOAD_RELEASE == 'true' && steps.organize.outputs.status == 'success' }}
         run: |
           set -euo pipefail
-          TAG="rtl9617c-pt1500-h10-$(date +%Y%m%d-%H%M)"
+          TAG="rtl9617c-${{ matrix.key }}-$(date +%Y%m%d-%H%M)"
           echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
           {
-            echo "## RTL9617C — 友华 PT1500-H10 固件"
+            echo "## RTL9617C 固件 — ${{ matrix.name }}"
             echo ""
             echo "| 项目 | 详情 |"
             echo "|------|------|"
-            echo "| 机型 | 友华 PT1500-H10 2.5G (FXS) |"
-            echo "| Profile | \`${PROFILE}\` |"
+            echo "| 机型 | ${{ matrix.name }} |"
+            echo "| Profile | \`${{ matrix.profile }}\` |"
             echo "| 基线 | \`${SOURCE_REPO}\` @ \`${UPSTREAM_REF}\` |"
             echo "| 上游提交 | \`${{ steps.cache-key.outputs.commit }}\` |"
             echo "| 内核 | Linux 6.18 LTS |"
+            echo "| 可选补丁 | ${APPLY_OPTIONAL} |"
             echo "| 编译时间 | ${FW_TS} (Asia/Shanghai) |"
             echo ""
             echo "### 校验 (SHA256)"
